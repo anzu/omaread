@@ -66,7 +66,7 @@ TextEdit {
                 const at = backend.highlightAt(chapter.positionAt(point.position.x, point.position.y))
                 if (at >= 0) {
                     win.showSelectionBar(at)
-                } else if (!moved && !hadSelection && win.reading && (Date.now() - pressedAt) < 450) {
+                } else if (!moved && !hadSelection && win.reading && (Date.now() - pressedAt) < 450 && win.lastSwipeAt < pressedAt) {
                     const isTouch = point.device && point.device.type === PointerDevice.TouchScreen
                     win.handleChapterTap(chapter, point.position.x, point.position.y, isTouch)
                 }

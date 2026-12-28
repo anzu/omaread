@@ -93,14 +93,11 @@ ApplicationWindow {
     // the text size, so lines sit about 1.35, 1.55 and 1.8 times apart, as a
     // printed book's and Kindle's do.
     readonly property real lineHeight: backend.lineSpacing === "compact" ? 1.0 : backend.lineSpacing === "relaxed" ? 1.33 : 1.15
-    // Two-page spreads keep book-sized columns; a single page uses more of
-    // a wide screen instead of leaving wide empty margins on both sides.
-    readonly property int spreadColumnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
-    readonly property int columnChars: openAtTwo ? spreadColumnChars
-                                                 : (backend.columnWidth === "narrow" ? 36 : backend.columnWidth === "wide" ? 60 : 48)
+    readonly property int columnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
     // Kindle-style collapsible reading chrome (top bar and footer).
     property bool controlsVisible: true
-    property double lastTouchActionAt: 0
+    property double lastSwipeAt: 0
+    property double lastTouchTapAt: 0
     property point pendingClickPoint: Qt.point(0, 0)
     Timer {
         id: deferredClickTap
@@ -124,11 +121,11 @@ ApplicationWindow {
     }
     function handleChapterTap(chapter, x, y, isTouch) {
         const now = Date.now()
-        if (!isTouch && now - lastTouchActionAt < 350)
+        if (!isTouch && now - lastTouchTapAt < 400)
             return
         const inView = chapter.mapToItem(view, x, y)
         if (isTouch) {
-            lastTouchActionAt = now
+            lastTouchTapAt = now
             deferredClickTap.stop()
             handleReaderTap(inView.x, view.width)
         } else {
@@ -2568,8 +2565,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     // A page drawn edge to edge keeps clear of the way back to
                     // the library above it; a flowing book's own margin has room.
-                    anchors.topMargin: backend.paged && backTo.visible ? backTo.height : 0
-                    anchors.bottomMargin: (statusBar.visible ? statusBar.height : 0) + (findBar.visible ? findBar.height : 0)
+                    anchors.topMargin: backend.paged ? backTo.height : 0
+                    anchors.bottomMargin: statusBar.height + (findBar.visible ? findBar.height : 0)
                     // A page turning over comes toward the reader, and may
                     // stand a little past the reading area as it does.
                     clip: win.turnKind !== "" && win.turnKind !== "flip"
@@ -2744,7 +2741,7 @@ ApplicationWindow {
                                         const dx = centroid.position.x - centroid.pressPosition.x
                                         const dy = centroid.position.y - centroid.pressPosition.y
                                         if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                                            win.lastTouchActionAt = Date.now()
+                                            win.lastSwipeAt = Date.now()
                                             if (dx < 0)
                                                 win.bookRightToLeft ? win.backward() : win.forward()
                                             else
@@ -2759,7 +2756,7 @@ ApplicationWindow {
                                     const dx = translation.x
                                     const dy = centroid.position.y - centroid.pressPosition.y
                                     if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-                                        win.lastTouchActionAt = Date.now()
+                                        win.lastSwipeAt = Date.now()
                                         if (dx < 0)
                                             win.bookRightToLeft ? win.backward() : win.forward()
                                         else
@@ -2776,15 +2773,37 @@ ApplicationWindow {
                                 acceptedButtons: Qt.LeftButton
                                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.TouchScreen | PointerDevice.Stylus
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
+                                property double pressedAt: 0
+                                onPressedChanged: if (pressed) pressedAt = Date.now()
                                 onTapped: (point, button) => {
                                     const now = Date.now()
-                                    const isTouch = point.device && point.device.type === PointerDevice.TouchScreen
-                                    if (!isTouch && now - win.lastTouchActionAt < 350)
+                                    if (win.lastSwipeAt >= pressedAt)
                                         return
+                                    const isTouch = point.device && point.device.type === PointerDevice.TouchScreen
+                                    if (!isTouch && now - win.lastTouchTapAt < 400)
+                                        return
+                                    // Let prose, facing, and paged sheets handle taps on their own content
+                                    // so links, highlights, selection, and touch taps do not double-fire.
+                                    const p = point.position
+                                    if (!backend.paged) {
+                                        const proseTop = prose.y - view.contentY
+                                        if (p.x >= prose.x && p.x <= prose.x + prose.width
+                                            && p.y >= proseTop && p.y <= proseTop + prose.height)
+                                            return
+                                        if (facingPage.visible
+                                            && p.x >= facingPage.x && p.x <= facingPage.x + facingPage.width
+                                            && p.y >= facingPage.y && p.y <= facingPage.y + facingPage.height)
+                                            return
+                                    } else {
+                                        const inSpread = view.mapToItem(spreadRow, p.x, p.y)
+                                        if (inSpread.x >= 0 && inSpread.x <= spreadRow.width
+                                            && inSpread.y >= 0 && inSpread.y <= spreadRow.height)
+                                            return
+                                    }
                                     if (isTouch)
-                                        win.lastTouchActionAt = now
+                                        win.lastTouchTapAt = now
                                     win.cancelDeferredTap()
-                                    win.handleReaderTap(point.position.x, view.width)
+                                    win.handleReaderTap(p.x, view.width)
                                 }
                             }
                             // Where the view stood when the place was last taken from
@@ -2861,7 +2880,7 @@ ApplicationWindow {
                                         }
                                         onTapped: (x, y) => {
                                             const now = Date.now()
-                                            if (now - win.lastTouchActionAt < 350)
+                                            if (now - win.lastSwipeAt < 350)
                                                 return
                                             const inView = pageSheet.mapToItem(view, x, y)
                                             win.handleReaderTap(inView.x, view.width)
@@ -3410,6 +3429,7 @@ ApplicationWindow {
                     }
                     Row {
                         anchors.right: parent.right
+                        anchors.rightMargin: win.bookmarkHere ? 36 : 0
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 16
                         Label {

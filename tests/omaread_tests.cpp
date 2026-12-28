@@ -6615,6 +6615,20 @@ private slots:
         QTest::touchEvent(window, touch).release(0, QPoint(900, y));
         QTRY_COMPARE(at(), tops()[0].toDouble());
 
+        // Touch tap on the center text toggles controls cleanly without double-firing or reflowing pages.
+        const double viewHeightBefore = view->property("height").toDouble();
+        const int pageCountBefore = int(tops().size());
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() / 2, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() / 2, y));
+        QTRY_VERIFY(!topControls->isVisible());
+        QVERIFY(!statusBar->isVisible());
+        QCOMPARE(view->property("height").toDouble(), viewHeightBefore);
+        QCOMPARE(int(tops().size()), pageCountBefore);
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() / 2, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() / 2, y));
+        QTRY_VERIFY(topControls->isVisible());
+        QVERIFY(statusBar->isVisible());
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
