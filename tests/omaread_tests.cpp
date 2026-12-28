@@ -6535,6 +6535,89 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void windowTurnsPagesByTapAndTouch() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 800);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
+        backend.setTransition("none");
+        QString markdown = "## One\n";
+        for (int i = 0; i < 160; ++i)
+            markdown += QString("Mark%1 begins it. ").arg(i, 3, 10, QChar('0')) + QString("Words run on here. ").repeated(2 + i % 6) + "\n\n";
+        backend.openFile(writeText(files.filePath("touch.md"), markdown.toUtf8()));
+        QTRY_VERIFY(backend.isOpen());
+        QTRY_VERIFY(backend.pageCount() > 6 && !backend.countingPages());
+        auto *view = item(window->contentItem(), "view");
+        auto *topControls = item(window->contentItem(), "topControls");
+        auto *statusBar = item(window->contentItem(), "statusBar");
+        QVERIFY(view && topControls && statusBar);
+        const auto tops = [&] { return window->property("pageTops").toList(); };
+        const auto at = [&] { return view->property("contentY").toDouble(); };
+        QTRY_VERIFY(tops().size() > 4);
+        QCOMPARE(at(), tops()[0].toDouble());
+        QVERIFY(topControls->isVisible());
+        QVERIFY(statusBar->isVisible());
+
+        // Mouse click on the right third advances a page.
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() - 80, window->height() / 2));
+        QTRY_COMPARE(at(), tops()[1].toDouble());
+
+        // Mouse click on the left third goes back a page.
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(80, window->height() / 2));
+        QTRY_COMPARE(at(), tops()[0].toDouble());
+
+        // Mouse click on the middle toggles controls off and back on.
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, window->height() / 2));
+        QTRY_VERIFY(!topControls->isVisible());
+        QVERIFY(!statusBar->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, window->height() / 2));
+        QTRY_VERIFY(topControls->isVisible());
+        QVERIFY(statusBar->isVisible());
+
+        // Real touchscreen events: tap right, tap left, swipe left (forward), swipe right (back).
+        auto *touch = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, window->height() / 2));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, window->height() / 2));
+        QTRY_COMPARE(at(), tops()[1].toDouble());
+
+        QTest::touchEvent(window, touch).press(0, QPoint(80, window->height() / 2));
+        QTest::touchEvent(window, touch).release(0, QPoint(80, window->height() / 2));
+        QTRY_COMPARE(at(), tops()[0].toDouble());
+
+        // Horizontal touch swipe left -> next page.
+        const int y = window->height() / 2;
+        QTest::touchEvent(window, touch).press(0, QPoint(900, y));
+        for (int x = 840; x >= 600; x -= 60) {
+            QTest::touchEvent(window, touch).move(0, QPoint(x, y));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(600, y));
+        QTRY_COMPARE(at(), tops()[1].toDouble());
+
+        // Horizontal touch swipe right -> previous page.
+        QTest::touchEvent(window, touch).press(0, QPoint(600, y));
+        for (int x = 660; x <= 900; x += 60) {
+            QTest::touchEvent(window, touch).move(0, QPoint(x, y));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(900, y));
+        QTRY_COMPARE(at(), tops()[0].toDouble());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
 };
 
 QTEST_MAIN(OmareadTests)

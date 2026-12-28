@@ -257,5 +257,12 @@
   "Shelf: a screen of shelves up or down": "Shelf: a screen of shelves up or down",
   "↑ ↓ to try a font  ·  Enter to keep it  ·  Esc to go back": "↑ ↓ to try a font  ·  Enter to keep it  ·  Esc to go back",
   "Pages in the theme's colors": "Pages in the theme's colors",
-  "Pages in their own colors": "Pages in their own colors"
+  "Pages in their own colors": "Pages in their own colors",
+  "1 page": "1 page",
+  "2 pages": "2 pages",
+  "Window": "Window",
+  "Full": "Full",
+  "Reading settings  (S)": "Reading settings  (S)",
+  "Two pages  (D)": "Two pages  (D)",
+  "Fullscreen  (F)": "Fullscreen  (F)"
 }

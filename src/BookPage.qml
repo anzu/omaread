@@ -31,6 +31,7 @@ Item {
     // A drag ended with an area marked, or a click landed on a highlight.
     signal selectionMade(rect area)
     signal highlightClicked(int index)
+    signal tapped(real x, real y)
     // The highlights' colors, by name, as the window paints them.
     property var highlightColors: ({})
 
@@ -70,8 +71,12 @@ Item {
             preventStealing: true
             cursorShape: Qt.IBeamCursor
             property point start
+            property bool moved: false
+            property bool hadSelection: false
             onPressed: mouse => {
                 start = Qt.point(mouse.x, mouse.y)
+                moved = false
+                hadSelection = sheet.hasSelection
                 sheet.clearSelection()
                 sheet.selectionStarted()
             }
@@ -93,8 +98,12 @@ Item {
                 const at = backend.pageHighlightAt(sheet.page, x, y)
                 if (at >= 0)
                     sheet.highlightClicked(at)
+                else if (!moved && !hadSelection)
+                    sheet.tapped(mouse.x, mouse.y)
             }
             onPositionChanged: mouse => {
+                if (Math.hypot(mouse.x - start.x, mouse.y - start.y) > 10)
+                    moved = true
                 const x = Math.max(0, Math.min(start.x, mouse.x)), y = Math.max(0, Math.min(start.y, mouse.y))
                 const right = Math.min(width, Math.max(start.x, mouse.x)), bottom = Math.min(height, Math.max(start.y, mouse.y))
                 if (right - x > 3 && bottom - y > 3)

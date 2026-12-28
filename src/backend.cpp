@@ -151,6 +151,7 @@ bool Backend::readState() {
     // One choice for both until they were kept apart.
     m_tintComics = state.value("tintComics").toBool(m_tintPages);
     m_spread = state.value("spread").toBool();
+    m_hasFacingPages = state.contains("facingPages");
     m_facingPages = state.value("facingPages").toBool();
     if (const QString transition = state.value("transition").toString(); transitions().contains(transition))
         m_transition = transition;
@@ -894,6 +895,7 @@ void Backend::setSpread(bool spread) {
 }
 
 void Backend::setFacingPages(bool facing) {
+    m_hasFacingPages = true;
     if (facing == m_facingPages)
         return;
     m_facingPages = facing;

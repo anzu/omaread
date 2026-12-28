@@ -35,20 +35,41 @@ TextEdit {
 
     onSelectionStartChanged: win.matchSelection(chapter)
     onSelectionEndChanged: win.matchSelection(chapter)
-    // The end of a selection made with the mouse, or a click on a highlight.
+    // The end of a selection made with the mouse, a click on a highlight, or
+    // a clean Kindle-style tap to turn the page or toggle controls.
     PointHandler {
         acceptedButtons: Qt.LeftButton
-        onPointChanged: if (active) win.dragAcross(chapter, point.scenePosition)
-        onActiveChanged: {
-            if (active)
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.TouchScreen | PointerDevice.Stylus
+        property bool hadSelection: false
+        property bool moved: false
+        property double pressedAt: 0
+        onPointChanged: {
+            if (!active)
                 return
+            if (Math.hypot(point.position.x - point.pressPosition.x, point.position.y - point.pressPosition.y) > 10)
+                moved = true
+            win.dragAcross(chapter, point.scenePosition)
+        }
+        onActiveChanged: {
+            if (active) {
+                win.cancelDeferredTap()
+                hadSelection = prose.selectedText !== "" || facing.selectedText !== ""
+                moved = false
+                pressedAt = Date.now()
+                return
+            }
             win.endDrag()
             if (chapter.selectedText.trim() !== "" && !win.chosenLink && !win.finding) {
                 win.showSelectionBar(-1)
-            } else if (chapter.selectedText === "" && chapter.hoveredLink === "") {
+            } else if (chapter.selectedText === "" && chapter.hoveredLink === ""
+                       && chapter.linkAt(point.position.x, point.position.y) === "") {
                 const at = backend.highlightAt(chapter.positionAt(point.position.x, point.position.y))
-                if (at >= 0)
+                if (at >= 0) {
                     win.showSelectionBar(at)
+                } else if (!moved && !hadSelection && win.reading && (Date.now() - pressedAt) < 450) {
+                    const isTouch = point.device && point.device.type === PointerDevice.TouchScreen
+                    win.handleChapterTap(chapter, point.position.x, point.position.y, isTouch)
+                }
             }
         }
     }
