@@ -29,6 +29,7 @@
 #include <QPdfWriter>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QThread>
@@ -6536,7 +6537,7 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
-    void windowTurnsPagesByTapAndTouch() {
+    void windowTurnsPagesByTouchAndPinch() {
         QTemporaryDir dir, files;
         Translator translator(dir.path() + "/language");
         Theme theme(dir.path());
@@ -6556,7 +6557,9 @@ private slots:
         QString markdown = "## One\n";
         for (int i = 0; i < 160; ++i)
             markdown += QString("Mark%1 begins it. ").arg(i, 3, 10, QChar('0')) + QString("Words run on here. ").repeated(2 + i % 6) + "\n\n";
-        backend.openFile(writeText(files.filePath("touch.md"), markdown.toUtf8()));
+        const QString firstBook = writeText(files.filePath("touch.md"), markdown.toUtf8());
+        const QString secondBook = writeText(files.filePath("second.md"), markdown.toUtf8());
+        backend.openFile(firstBook);
         QTRY_VERIFY(backend.isOpen());
         QTRY_VERIFY(backend.pageCount() > 6 && !backend.countingPages());
         auto *view = item(window->contentItem(), "view");
@@ -6565,39 +6568,54 @@ private slots:
         QVERIFY(view && topControls && statusBar);
         const auto tops = [&] { return window->property("pageTops").toList(); };
         const auto at = [&] { return view->property("contentY").toDouble(); };
+        const int doubleClickMs = QGuiApplication::styleHints()->mouseDoubleClickInterval();
         QTRY_VERIFY(tops().size() > 4);
         QCOMPARE(at(), tops()[0].toDouble());
         QVERIFY(topControls->isVisible());
         QVERIFY(statusBar->isVisible());
 
-        // Mouse click on the right third advances a page.
-        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() - 80, window->height() / 2));
-        QTRY_COMPARE(at(), tops()[1].toDouble());
-
-        // Mouse click on the left third goes back a page.
-        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(80, window->height() / 2));
-        QTRY_COMPARE(at(), tops()[0].toDouble());
-
-        // Mouse click on the middle toggles controls off and back on.
-        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, window->height() / 2));
-        QTRY_VERIFY(!topControls->isVisible());
-        QVERIFY(!statusBar->isVisible());
-        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, window->height() / 2));
-        QTRY_VERIFY(topControls->isVisible());
+        // Plain mouse clicks on the right, left, and middle do not turn pages or hide controls.
+        const int y = window->height() / 2;
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() - 80, y));
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(80, y));
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, y));
+        QTest::qWait(doubleClickMs + 80);
+        QCOMPARE(at(), tops()[0].toDouble());
+        QVERIFY(topControls->isVisible());
         QVERIFY(statusBar->isVisible());
 
-        // Real touchscreen events: tap right, tap left, swipe left (forward), swipe right (back).
+        // Touchscreen taps on right/left margins turn pages; center toggles controls without reflow.
         auto *touch = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
-        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, window->height() / 2));
-        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, window->height() / 2));
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
         QTRY_COMPARE(at(), tops()[1].toDouble());
 
-        QTest::touchEvent(window, touch).press(0, QPoint(80, window->height() / 2));
-        QTest::touchEvent(window, touch).release(0, QPoint(80, window->height() / 2));
+        QTest::touchEvent(window, touch).press(0, QPoint(80, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(80, y));
         QTRY_COMPARE(at(), tops()[0].toDouble());
 
-        // Horizontal touch swipe left -> next page.
-        const int y = window->height() / 2;
+        // Double-tap within Qt's double-click interval (slower than 210 ms) must not turn the page.
+        const int tapGap = qMin(250, qMax(50, doubleClickMs - 80));
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
+        QTest::qWait(tapGap);
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
+        QTest::qWait(doubleClickMs + 100);
+        QCOMPARE(at(), tops()[0].toDouble());
+
+        // Tapping outside reading settings dismisses it without also firing a page tap.
+        QTest::keyClick(window, Qt::Key_S);
+        auto *settingsPopup = window->findChild<QObject *>("settings");
+        QVERIFY(settingsPopup);
+        QTRY_VERIFY(settingsPopup->property("visible").toBool());
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
+        QTRY_VERIFY(!settingsPopup->property("visible").toBool());
+        QTest::qWait(doubleClickMs + 100);
+        QCOMPARE(at(), tops()[0].toDouble());
+
+        // Horizontal touch swipe left -> next page, swipe right -> previous page.
         QTest::touchEvent(window, touch).press(0, QPoint(900, y));
         for (int x = 840; x >= 600; x -= 60) {
             QTest::touchEvent(window, touch).move(0, QPoint(x, y));
@@ -6606,7 +6624,6 @@ private slots:
         QTest::touchEvent(window, touch).release(0, QPoint(600, y));
         QTRY_COMPARE(at(), tops()[1].toDouble());
 
-        // Horizontal touch swipe right -> previous page.
         QTest::touchEvent(window, touch).press(0, QPoint(600, y));
         for (int x = 660; x <= 900; x += 60) {
             QTest::touchEvent(window, touch).move(0, QPoint(x, y));
@@ -6615,19 +6632,144 @@ private slots:
         QTest::touchEvent(window, touch).release(0, QPoint(900, y));
         QTRY_COMPARE(at(), tops()[0].toDouble());
 
-        // Touch tap on the center text toggles controls cleanly without double-firing or reflowing pages.
+        // Pinch out increases textScale; pinch in decreases it.
+        const double scaleBefore = backend.textScale();
+        const int cx = window->width() / 2;
+        QTest::touchEvent(window, touch).press(0, QPoint(cx - 40, y)).press(1, QPoint(cx + 40, y));
+        QCoreApplication::processEvents();
+        for (int d = 60; d <= 240; d += 20) {
+            QTest::touchEvent(window, touch).move(0, QPoint(cx - d, y)).move(1, QPoint(cx + d, y));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(cx - 240, y)).release(1, QPoint(cx + 240, y));
+        QTRY_VERIFY(backend.textScale() > scaleBefore);
+        const double scaleLarger = backend.textScale();
+
+        QTest::touchEvent(window, touch).press(0, QPoint(cx - 240, y)).press(1, QPoint(cx + 240, y));
+        QCoreApplication::processEvents();
+        for (int d = 220; d >= 40; d -= 20) {
+            QTest::touchEvent(window, touch).move(0, QPoint(cx - d, y)).move(1, QPoint(cx + d, y));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(cx - 40, y)).release(1, QPoint(cx + 40, y));
+        QTRY_VERIFY(backend.textScale() < scaleLarger);
+
+        // Touch tap on center hides controls without reflowing; Escape brings them back.
         const double viewHeightBefore = view->property("height").toDouble();
         const int pageCountBefore = int(tops().size());
-        QTest::touchEvent(window, touch).press(0, QPoint(window->width() / 2, y));
-        QTest::touchEvent(window, touch).release(0, QPoint(window->width() / 2, y));
+        QTest::touchEvent(window, touch).press(0, QPoint(cx, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(cx, y));
         QTRY_VERIFY(!topControls->isVisible());
         QVERIFY(!statusBar->isVisible());
         QCOMPARE(view->property("height").toDouble(), viewHeightBefore);
         QCOMPARE(int(tops().size()), pageCountBefore);
-        QTest::touchEvent(window, touch).press(0, QPoint(window->width() / 2, y));
-        QTest::touchEvent(window, touch).release(0, QPoint(window->width() / 2, y));
+
+        QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(topControls->isVisible());
         QVERIFY(statusBar->isVisible());
+        QVERIFY(backend.isOpen());
+
+        // Opening another book resets hidden controls so the Library link is visible.
+        QTest::touchEvent(window, touch).press(0, QPoint(cx, y));
+        QTest::touchEvent(window, touch).release(0, QPoint(cx, y));
+        QTRY_VERIFY(!topControls->isVisible());
+        backend.openFile(secondBook);
+        QTRY_VERIFY(topControls->isVisible());
+        QVERIFY(statusBar->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void windowHandlesPdfTouchSwipeAndTap() {
+        QTemporaryDir dir, files;
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        FakePicker picker;
+        Backend backend(dir.path() + "/state", &picker);
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        auto *window = readerWindow(engine, translator, theme, backend);
+        QVERIFY(window);
+        window->resize(1400, 800);
+        QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
+        backend.setTransition("none");
+        backend.openFile(writePdf(files.path(), 3));
+        QTRY_VERIFY(backend.isOpen() && backend.paged() && backend.sectionCount() == 3);
+        auto *spread = item(window->contentItem(), "spread");
+        auto *selectionBar = window->findChild<QObject *>("selectionBar");
+        QVERIFY(spread && selectionBar);
+        QTRY_VERIFY(spread->width() > 50 && spread->height() > 50);
+
+        const int doubleClickMs = QGuiApplication::styleHints()->mouseDoubleClickInterval();
+        const QPoint pageCenter = spread->mapToScene(QPointF(spread->width() / 2, spread->height() / 2)).toPoint();
+
+        // Plain mouse clicks on a PDF page or its margin do not turn pages.
+        QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() - 40, window->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, {}, pageCenter);
+        QTest::qWait(doubleClickMs + 80);
+        QCOMPARE(backend.section(), 0);
+
+        // A touch swipe starting directly on the PDF page turns it without selecting or opening selectionBar.
+        auto *touch = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
+        QTest::touchEvent(window, touch).press(0, QPoint(pageCenter.x() + 80, pageCenter.y()));
+        for (int dx = 40; dx >= -160; dx -= 40) {
+            QTest::touchEvent(window, touch).move(0, QPoint(pageCenter.x() + dx, pageCenter.y()));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(pageCenter.x() - 160, pageCenter.y()));
+        QTRY_COMPARE(backend.section(), 1);
+        QVERIFY(!selectionBar->property("visible").toBool());
+
+        // Swipe right starting on the PDF page turns back.
+        QTest::touchEvent(window, touch).press(0, QPoint(pageCenter.x() - 80, pageCenter.y()));
+        for (int dx = -40; dx <= 160; dx += 40) {
+            QTest::touchEvent(window, touch).move(0, QPoint(pageCenter.x() + dx, pageCenter.y()));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(pageCenter.x() + 160, pageCenter.y()));
+        QTRY_COMPARE(backend.section(), 0);
+        QVERIFY(!selectionBar->property("visible").toBool());
+
+        // Double-tap in the PDF margin does not turn a page.
+        const int tapGap = qMin(250, qMax(50, doubleClickMs - 80));
+        const QPoint rightMargin(window->width() - 40, window->height() / 2);
+        QTest::touchEvent(window, touch).press(0, rightMargin);
+        QTest::touchEvent(window, touch).release(0, rightMargin);
+        QTest::qWait(tapGap);
+        QTest::touchEvent(window, touch).press(0, rightMargin);
+        QTest::touchEvent(window, touch).release(0, rightMargin);
+        QTest::qWait(doubleClickMs + 100);
+        QCOMPARE(backend.section(), 0);
+
+        // Single touch tap in the right margin turns the PDF page.
+        QTest::touchEvent(window, touch).press(0, rightMargin);
+        QTest::touchEvent(window, touch).release(0, rightMargin);
+        QTRY_COMPARE(backend.section(), 1);
+
+        // In a two-page spread, tapping the other page clears a selection instead of turning.
+        backend.setSpread(true);
+        QTRY_COMPARE(spread->childItems().size(), 3);
+        const QPoint leftPageStart = spread->mapToScene(QPointF(spread->width() * 0.15, spread->height() * 0.35)).toPoint();
+        const QPoint leftPageEnd = spread->mapToScene(QPointF(spread->width() * 0.35, spread->height() * 0.55)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, {}, leftPageStart);
+        QTest::mouseMove(window, leftPageEnd);
+        QTest::mouseRelease(window, Qt::LeftButton, {}, leftPageEnd);
+        QTRY_VERIFY(selectionBar->property("visible").toBool());
+        // Close the selection bar with Escape while keeping the selection on the left page,
+        // then touch-tap the right page: it should clear the selection, not turn the page.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!selectionBar->property("visible").toBool());
+        const int sectionBeforeTap = backend.section();
+        const QPoint rightPageTap = spread->mapToScene(QPointF(spread->width() * 0.80, spread->height() * 0.50)).toPoint();
+        QTest::touchEvent(window, touch).press(0, rightPageTap);
+        QTest::touchEvent(window, touch).release(0, rightPageTap);
+        QTest::qWait(doubleClickMs + 100);
+        QCOMPARE(backend.section(), sectionBeforeTap);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

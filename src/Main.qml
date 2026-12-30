@@ -94,20 +94,36 @@ ApplicationWindow {
     // printed book's and Kindle's do.
     readonly property real lineHeight: backend.lineSpacing === "compact" ? 1.0 : backend.lineSpacing === "relaxed" ? 1.33 : 1.15
     readonly property int columnChars: backend.columnWidth === "narrow" ? 28 : backend.columnWidth === "wide" ? 42 : 34
-    // Kindle-style collapsible reading chrome (top bar and footer).
+    // Collapsible reading chrome (top bar and footer) toggled by a center touch tap.
     property bool controlsVisible: true
-    property double lastSwipeAt: 0
+    property double lastGestureAt: 0
     property double lastTouchTapAt: 0
-    property point pendingClickPoint: Qt.point(0, 0)
-    Timer {
-        id: deferredClickTap
-        interval: 210
-        onTriggered: {
-            if (win.reading && !prose.selectedText && !facing.selectedText && !win.chosenLink)
-                win.handleReaderTap(win.pendingClickPoint.x, view.width)
+    property real pendingTapX: 0
+    property bool popupClosedThisEvent: false
+    readonly property bool popupOpen: help.opened || skim.visible || passwordDialog.opened || forgetDialog.visible
+                                      || settings.visible || note.visible || selectionBar.visible || noteEditor.visible
+                                      || lookup.visible || contents.visible || notebook.visible || sortMenu.visible
+    onPopupOpenChanged: {
+        if (!popupOpen) {
+            popupClosedThisEvent = true
+            Qt.callLater(function() { popupClosedThisEvent = false })
         }
     }
-    function cancelDeferredTap() { deferredClickTap.stop() }
+    Timer {
+        id: deferredTap
+        interval: Application.styleHints.mouseDoubleClickInterval
+        onTriggered: {
+            if (win.reading && !prose.selectedText && !facing.selectedText && !win.hasPageSelection() && !win.chosenLink)
+                win.handleReaderTap(win.pendingTapX, view.width)
+        }
+    }
+    function cancelDeferredTap() { deferredTap.stop() }
+    function hasPageSelection() {
+        for (let i = 0; i < sheets.count; ++i)
+            if (sheets.itemAt(i) && sheets.itemAt(i).hasSelection)
+                return true
+        return false
+    }
     function handleReaderTap(x, width) {
         if (!win.reading || width <= 0)
             return
@@ -119,20 +135,17 @@ ApplicationWindow {
         else
             win.controlsVisible = !win.controlsVisible
     }
-    function handleChapterTap(chapter, x, y, isTouch) {
+    function scheduleTouchTap(x, pressedAt) {
         const now = Date.now()
-        if (!isTouch && now - lastTouchTapAt < 400)
-            return
-        const inView = chapter.mapToItem(view, x, y)
-        if (isTouch) {
+        const doubleClickMs = Application.styleHints.mouseDoubleClickInterval
+        if (pressedAt - lastTouchTapAt < doubleClickMs) {
+            deferredTap.stop()
             lastTouchTapAt = now
-            deferredClickTap.stop()
-            handleReaderTap(inView.x, view.width)
-        } else {
-            // Defer briefly so mouse double-click word selection still works.
-            pendingClickPoint = inView
-            deferredClickTap.restart()
+            return
         }
+        lastTouchTapAt = now
+        pendingTapX = x
+        deferredTap.restart()
     }
 
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
@@ -1486,6 +1499,8 @@ ApplicationWindow {
             closeShelfFind()
         else if (!backend.open && far)
             leaveOverview()
+        else if (backend.open && !controlsVisible)
+            controlsVisible = true
         else if (win.visibility === Window.FullScreen)
             win.showNormal()
         else if (backend.open)
@@ -1530,6 +1545,8 @@ ApplicationWindow {
         function onBookChanged() {
             win.restoring = true; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
             // A book opened some other way goes back to its shelf up close.
+            win.controlsVisible = true
+            win.cancelDeferredTap()
             if (backend.open) {
                 win.overview = false
                 shelfSearch.text = ""
@@ -2698,13 +2715,19 @@ ApplicationWindow {
                             PinchHandler {
                                 target: null
                                 enabled: win.reading
+                                grabPermissions: PointerHandler.CanTakeOverFromAnything
                                 property real last: 1
                                 property real textScaleAnchor: 1
                                 onActiveChanged: {
                                     last = 1
                                     textScaleAnchor = 1
+                                    if (active)
+                                        win.cancelDeferredTap()
+                                    else
+                                        win.lastGestureAt = Date.now()
                                 }
                                 onActiveScaleChanged: {
+                                    win.lastGestureAt = Date.now()
                                     if (backend.paged) {
                                         win.zoomAt(activeScale / last, centroid.position.x, centroid.position.y)
                                         last = activeScale
@@ -2741,7 +2764,7 @@ ApplicationWindow {
                                         const dx = centroid.position.x - centroid.pressPosition.x
                                         const dy = centroid.position.y - centroid.pressPosition.y
                                         if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                                            win.lastSwipeAt = Date.now()
+                                            win.lastGestureAt = Date.now()
                                             if (dx < 0)
                                                 win.bookRightToLeft ? win.backward() : win.forward()
                                             else
@@ -2756,7 +2779,7 @@ ApplicationWindow {
                                     const dx = translation.x
                                     const dy = centroid.position.y - centroid.pressPosition.y
                                     if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-                                        win.lastSwipeAt = Date.now()
+                                        win.lastGestureAt = Date.now()
                                         if (dx < 0)
                                             win.bookRightToLeft ? win.backward() : win.forward()
                                         else
@@ -2765,22 +2788,24 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            // Taps or clicks in the page margins turn pages or toggle controls.
+                            // Touchscreen taps in the page margins turn pages or toggle controls.
                             TapHandler {
                                 id: readerTap
                                 objectName: "readerTap"
                                 enabled: win.reading
-                                acceptedButtons: Qt.LeftButton
-                                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.TouchScreen | PointerDevice.Stylus
+                                acceptedDevices: PointerDevice.TouchScreen
                                 gesturePolicy: TapHandler.ReleaseWithinBounds
                                 property double pressedAt: 0
-                                onPressedChanged: if (pressed) pressedAt = Date.now()
-                                onTapped: (point, button) => {
-                                    const now = Date.now()
-                                    if (win.lastSwipeAt >= pressedAt)
-                                        return
-                                    const isTouch = point.device && point.device.type === PointerDevice.TouchScreen
-                                    if (!isTouch && now - win.lastTouchTapAt < 400)
+                                property bool hadPopup: false
+                                onPressedChanged: {
+                                    if (pressed) {
+                                        win.cancelDeferredTap()
+                                        hadPopup = win.popupOpen || win.popupClosedThisEvent
+                                        pressedAt = Date.now()
+                                    }
+                                }
+                                onTapped: point => {
+                                    if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent)
                                         return
                                     // Let prose, facing, and paged sheets handle taps on their own content
                                     // so links, highlights, selection, and touch taps do not double-fire.
@@ -2800,10 +2825,7 @@ ApplicationWindow {
                                             && inSpread.y >= 0 && inSpread.y <= spreadRow.height)
                                             return
                                     }
-                                    if (isTouch)
-                                        win.lastTouchTapAt = now
-                                    win.cancelDeferredTap()
-                                    win.handleReaderTap(p.x, view.width)
+                                    win.scheduleTouchTap(p.x, pressedAt)
                                 }
                             }
                             // Where the view stood when the place was last taken from
@@ -2878,12 +2900,11 @@ ApplicationWindow {
                                             const h = backend.highlights[index]
                                             win.showPageSelectionBar(pageSheet, Qt.rect(h.x, h.y, h.width, h.height), index)
                                         }
-                                        onTapped: (x, y) => {
-                                            const now = Date.now()
-                                            if (now - win.lastSwipeAt < 350)
+                                        onTapped: (x, y, pressedAt) => {
+                                            if (win.lastGestureAt >= pressedAt)
                                                 return
                                             const inView = pageSheet.mapToItem(view, x, y)
-                                            win.handleReaderTap(inView.x, view.width)
+                                            win.scheduleTouchTap(inView.x, pressedAt)
                                         }
                                         onFollow: (target, url) => { if (target >= 0) { win.markJump(); win.jump(target, 0) } else win.openOutside(url) }
                                         onSelectionStarted: {
@@ -3425,65 +3446,6 @@ ApplicationWindow {
                             ToolTip.visible: containsMouse
                             ToolTip.delay: 600
                             ToolTip.text: qsTr("Back to the library  (Esc)")
-                        }
-                    }
-                    Row {
-                        anchors.right: parent.right
-                        anchors.rightMargin: win.bookmarkHere ? 36 : 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        spacing: 16
-                        Label {
-                            objectName: "settingsToggle"
-                            visible: !backend.paged
-                            text: "Aa"
-                            color: settingsBtnArea.containsMouse ? theme.foreground : win.muted
-                            font: chapterLabel.font
-                            MouseArea {
-                                id: settingsBtnArea
-                                anchors.fill: parent
-                                anchors.margins: -6
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: if (!win.busy || settings.visible) { settings.visible ? settings.close() : settings.open() }
-                                ToolTip.visible: containsMouse
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Reading settings  (S)")
-                            }
-                        }
-                        Label {
-                            objectName: "spreadToggle"
-                            text: backend.paged ? (backend.spread ? qsTr("1 page") : qsTr("2 pages"))
-                                                : (win.openAtTwo ? qsTr("1 page") : qsTr("2 pages"))
-                            color: spreadBtnArea.containsMouse ? theme.foreground : win.muted
-                            font: chapterLabel.font
-                            MouseArea {
-                                id: spreadBtnArea
-                                anchors.fill: parent
-                                anchors.margins: -6
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: if (win.reading) { backend.paged ? backend.spread = !backend.spread : win.turnFacingPages() }
-                                ToolTip.visible: containsMouse
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Two pages  (D)")
-                            }
-                        }
-                        Label {
-                            objectName: "fullscreenToggle"
-                            text: win.visibility === Window.FullScreen ? qsTr("Window") : qsTr("Full")
-                            color: fullBtnArea.containsMouse ? theme.foreground : win.muted
-                            font: chapterLabel.font
-                            MouseArea {
-                                id: fullBtnArea
-                                anchors.fill: parent
-                                anchors.margins: -6
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: if (!win.busy) { win.visibility === Window.FullScreen ? win.showNormal() : win.showFullScreen() }
-                                ToolTip.visible: containsMouse
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Fullscreen  (F)")
-                            }
                         }
                     }
                 }

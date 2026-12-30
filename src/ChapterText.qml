@@ -36,12 +36,14 @@ TextEdit {
     onSelectionStartChanged: win.matchSelection(chapter)
     onSelectionEndChanged: win.matchSelection(chapter)
     // The end of a selection made with the mouse, a click on a highlight, or
-    // a clean Kindle-style tap to turn the page or toggle controls.
+    // a touchscreen tap to turn the page or toggle controls.
     PointHandler {
         acceptedButtons: Qt.LeftButton
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.TouchScreen | PointerDevice.Stylus
         property bool hadSelection: false
+        property bool hadPopup: false
         property bool moved: false
+        property bool touchPress: false
         property double pressedAt: 0
         onPointChanged: {
             if (!active)
@@ -52,8 +54,11 @@ TextEdit {
         }
         onActiveChanged: {
             if (active) {
-                win.cancelDeferredTap()
+                touchPress = !!(point.device && point.device.type === PointerDevice.TouchScreen)
+                if (touchPress)
+                    win.cancelDeferredTap()
                 hadSelection = prose.selectedText !== "" || facing.selectedText !== ""
+                hadPopup = win.popupOpen || win.popupClosedThisEvent
                 moved = false
                 pressedAt = Date.now()
                 return
@@ -66,9 +71,11 @@ TextEdit {
                 const at = backend.highlightAt(chapter.positionAt(point.position.x, point.position.y))
                 if (at >= 0) {
                     win.showSelectionBar(at)
-                } else if (!moved && !hadSelection && win.reading && (Date.now() - pressedAt) < 450 && win.lastSwipeAt < pressedAt) {
-                    const isTouch = point.device && point.device.type === PointerDevice.TouchScreen
-                    win.handleChapterTap(chapter, point.position.x, point.position.y, isTouch)
+                } else if (touchPress && !moved && !hadSelection && !hadPopup
+                           && !win.popupOpen && !win.popupClosedThisEvent
+                           && win.reading && (Date.now() - pressedAt) < 450 && win.lastGestureAt < pressedAt) {
+                    const inView = chapter.mapToItem(view, point.position.x, point.position.y)
+                    win.scheduleTouchTap(inView.x, pressedAt)
                 }
             }
         }

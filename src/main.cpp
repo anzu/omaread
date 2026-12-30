@@ -14,7 +14,6 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
-#include <QScreen>
 #include <QTimer>
 #include <QUrl>
 #include <cstdio>
@@ -126,19 +125,8 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
+    if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
         ThemeFade::install(engine, window, &theme);
-        if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")
-            && QGuiApplication::platformName() != QStringLiteral("offscreen")) {
-            if (!backend.hasExplicitFacingPages()) {
-                const QScreen *screen = window->screen() ? window->screen() : QGuiApplication::primaryScreen();
-                if (screen && screen->availableGeometry().width() >= 1100
-                    && screen->availableGeometry().width() > screen->availableGeometry().height())
-                    backend.setFacingPages(true);
-            }
-            window->showMaximized();
-        }
-    }
 
     // `omaread open book.epub` opens it, as the launcher does with a file.
     if (!opening.isEmpty())

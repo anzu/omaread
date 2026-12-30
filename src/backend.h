@@ -239,7 +239,6 @@ public:
     bool spread() const { return m_spread; }
     void setSpread(bool spread);
     bool facingPages() const { return m_facingPages; }
-    bool hasExplicitFacingPages() const { return m_hasFacingPages; }
     void setFacingPages(bool facing);
     bool panelView() const { return m_panelView; }
     void setPanelView(bool enabled);
@@ -679,7 +678,6 @@ private:
     bool m_justify = false;
     bool m_spread = false;
     bool m_facingPages = false;
-    bool m_hasFacingPages = false;
     bool m_panelView = false;
     // As on a Kindle, pages change at once until the reader picks a turn.
     QString m_transition = "none";
