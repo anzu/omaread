@@ -6619,11 +6619,27 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(at(), tops()[0].toDouble());
 
-        // Horizontal touch swipe left -> next page, swipe right -> previous page.
+        // A touch press alone (without release) does not turn a page.
+        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
+        QCoreApplication::processEvents();
+        QCOMPARE(at(), tops()[0].toDouble());
+        // Dragging vertically before releasing does not turn a page or toggle controls.
+        for (int step = 1; step <= 6; ++step) {
+            QTest::touchEvent(window, touch).move(0, QPoint(window->width() - 80 + step * 3, y + step * 30));
+            QCoreApplication::processEvents();
+            QCOMPARE(at(), tops()[0].toDouble());
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 62, y + 180));
+        QCoreApplication::processEvents();
+        QCOMPARE(at(), tops()[0].toDouble());
+        QVERIFY(topControls->isVisible());
+
+        // Horizontal touch swipe left -> next page (only on release), swipe right -> previous page.
         QTest::touchEvent(window, touch).press(0, QPoint(900, y));
         for (int x = 840; x >= 600; x -= 60) {
             QTest::touchEvent(window, touch).move(0, QPoint(x, y));
             QCoreApplication::processEvents();
+            QCOMPARE(at(), tops()[0].toDouble());
         }
         QTest::touchEvent(window, touch).release(0, QPoint(600, y));
         QTRY_COMPARE(at(), tops()[1].toDouble());
@@ -6634,6 +6650,24 @@ private slots:
             QCoreApplication::processEvents();
         }
         QTest::touchEvent(window, touch).release(0, QPoint(900, y));
+        QTRY_COMPARE(at(), tops()[0].toDouble());
+
+        // Diagonal drags with enough horizontal travel turn pages by horizontal direction.
+        QTest::touchEvent(window, touch).press(0, QPoint(860, y - 90));
+        for (int step = 1; step <= 8; ++step) {
+            QTest::touchEvent(window, touch).move(0, QPoint(860 - step * 20, y - 90 + step * 25));
+            QCoreApplication::processEvents();
+            QCOMPARE(at(), tops()[0].toDouble());
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(700, y + 110));
+        QTRY_COMPARE(at(), tops()[1].toDouble());
+
+        QTest::touchEvent(window, touch).press(0, QPoint(700, y - 90));
+        for (int step = 1; step <= 8; ++step) {
+            QTest::touchEvent(window, touch).move(0, QPoint(700 + step * 20, y - 90 + step * 25));
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, QPoint(860, y + 110));
         QTRY_COMPARE(at(), tops()[0].toDouble());
 
         // Pinch out increases textScale; pinch in decreases it.
@@ -6718,42 +6752,82 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(backend.section(), 0);
 
-        // A touch swipe starting directly on the PDF page turns it without selecting or opening selectionBar.
+        // A touch press alone on the PDF page (without release) never turns a page.
         auto *touch = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
-        QTest::touchEvent(window, touch).press(0, QPoint(pageCenter.x() + 80, pageCenter.y()));
+        const QPoint rightOnPage(pageCenter.x() + 80, pageCenter.y());
+        QTest::touchEvent(window, touch).press(0, rightOnPage);
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.section(), 0);
+
+        // A touch swipe starting directly on the PDF page turns only on release, without selecting or opening selectionBar.
         for (int dx = 40; dx >= -160; dx -= 40) {
             QTest::touchEvent(window, touch).move(0, QPoint(pageCenter.x() + dx, pageCenter.y()));
             QCoreApplication::processEvents();
+            QCOMPARE(backend.section(), 0);
         }
         QTest::touchEvent(window, touch).release(0, QPoint(pageCenter.x() - 160, pageCenter.y()));
         QTRY_COMPARE(backend.section(), 1);
         QVERIFY(!selectionBar->property("visible").toBool());
 
-        // Swipe right starting on the PDF page turns back.
+        // Swipe right starting on the PDF page turns back on release.
         QTest::touchEvent(window, touch).press(0, QPoint(pageCenter.x() - 80, pageCenter.y()));
         for (int dx = -40; dx <= 160; dx += 40) {
             QTest::touchEvent(window, touch).move(0, QPoint(pageCenter.x() + dx, pageCenter.y()));
             QCoreApplication::processEvents();
+            QCOMPARE(backend.section(), 1);
         }
         QTest::touchEvent(window, touch).release(0, QPoint(pageCenter.x() + 160, pageCenter.y()));
         QTRY_COMPARE(backend.section(), 0);
         QVERIFY(!selectionBar->property("visible").toBool());
 
-        // A diagonal drag on a PDF page that is not a horizontal swipe does not toggle controls or turn pages.
+        // Diagonal drags on a PDF page turn by horizontal direction on release without toggling controls.
         QVERIFY(topControls->isVisible());
-        const QPoint diagStart(pageCenter.x() - 80, pageCenter.y() - 100);
-        const QPoint diagEnd(pageCenter.x() + 80, pageCenter.y() + 100);
-        QTest::touchEvent(window, touch).press(0, diagStart);
+        const QPoint diagLeftStart(pageCenter.x() + 80, pageCenter.y() - 100);
+        const QPoint diagLeftEnd(pageCenter.x() - 80, pageCenter.y() + 100);
+        QTest::touchEvent(window, touch).press(0, diagLeftStart);
+        QCoreApplication::processEvents();
+        QCOMPARE(backend.section(), 0);
         for (int step = 1; step <= 8; ++step) {
-            const QPoint pt(diagStart.x() + (diagEnd.x() - diagStart.x()) * step / 8,
-                            diagStart.y() + (diagEnd.y() - diagStart.y()) * step / 8);
+            const QPoint pt(diagLeftStart.x() + (diagLeftEnd.x() - diagLeftStart.x()) * step / 8,
+                            diagLeftStart.y() + (diagLeftEnd.y() - diagLeftStart.y()) * step / 8);
+            QTest::touchEvent(window, touch).move(0, pt);
+            QCoreApplication::processEvents();
+            QCOMPARE(backend.section(), 0);
+        }
+        QTest::touchEvent(window, touch).release(0, diagLeftEnd);
+        QTRY_COMPARE(backend.section(), 1);
+        QVERIFY(topControls->isVisible());
+        QVERIFY(!selectionBar->property("visible").toBool());
+
+        const QPoint diagRightStart(pageCenter.x() - 80, pageCenter.y() - 100);
+        const QPoint diagRightEnd(pageCenter.x() + 80, pageCenter.y() + 100);
+        QTest::touchEvent(window, touch).press(0, diagRightStart);
+        for (int step = 1; step <= 8; ++step) {
+            const QPoint pt(diagRightStart.x() + (diagRightEnd.x() - diagRightStart.x()) * step / 8,
+                            diagRightStart.y() + (diagRightEnd.y() - diagRightStart.y()) * step / 8);
+            QTest::touchEvent(window, touch).move(0, pt);
+            QCoreApplication::processEvents();
+            QCOMPARE(backend.section(), 1);
+        }
+        QTest::touchEvent(window, touch).release(0, diagRightEnd);
+        QTRY_COMPARE(backend.section(), 0);
+        QVERIFY(topControls->isVisible());
+        QVERIFY(!selectionBar->property("visible").toBool());
+
+        // A mostly vertical drag on a PDF page does not turn pages, toggle controls, or open selectionBar.
+        const QPoint vertStart(pageCenter.x() + 60, pageCenter.y() - 100);
+        const QPoint vertEnd(pageCenter.x() + 100, pageCenter.y() + 100);
+        QTest::touchEvent(window, touch).press(0, vertStart);
+        for (int step = 1; step <= 8; ++step) {
+            const QPoint pt(vertStart.x() + (vertEnd.x() - vertStart.x()) * step / 8,
+                            vertStart.y() + (vertEnd.y() - vertStart.y()) * step / 8);
             QTest::touchEvent(window, touch).move(0, pt);
             QCoreApplication::processEvents();
         }
-        QTest::touchEvent(window, touch).release(0, diagEnd);
+        QTest::touchEvent(window, touch).release(0, vertEnd);
         QCoreApplication::processEvents();
-        QVERIFY(topControls->isVisible());
         QCOMPARE(backend.section(), 0);
+        QVERIFY(topControls->isVisible());
         QVERIFY(!selectionBar->property("visible").toBool());
 
         // Rapid touch taps 150 ms apart in the PDF margin each turn a page immediately.

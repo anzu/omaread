@@ -123,7 +123,8 @@ Item {
                 }
             }
             onTapped: point => {
-                if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent)
+                if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent
+                    || (Date.now() - pressedAt) >= 450)
                     return
                 if (hadSelection) {
                     win.clearSelections()
@@ -142,7 +143,8 @@ Item {
                     sheet.highlightClicked(at)
                     return
                 }
-                sheet.tapped(p.x, p.y, pressedAt)
+                const inSheet = full.mapToItem(sheet, p.x, p.y)
+                sheet.tapped(inSheet.x, inSheet.y, pressedAt)
             }
         }
 

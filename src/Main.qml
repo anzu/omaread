@@ -2623,8 +2623,13 @@ ApplicationWindow {
                             // A flowing book's last page is shown whole, the view's height below its start.
                             contentHeight: backend.paged ? spreadRow.height + 2 * spreadRow.margin
                                                          : Math.max(prose.height + 2 * prose.margin, win.lastPageTop + height)
+                            // Only let Flickable grab touch pans when a paged book is zoomed
+                            // or larger than the viewport, so unzoomed PDFs don't fight touch swipes.
+                            readonly property bool pagedPannable: backend.paged && (win.zoom > 1.01
+                                || spreadRow.width + 2 * spreadRow.margin > width + 1
+                                || spreadRow.height + 2 * spreadRow.margin > height + 1)
                             // A flowing book's pages turn rather than scroll.
-                            interactive: backend.paged
+                            interactive: pagedPannable
                             ScrollBar.vertical: ScrollBar { policy: backend.paged ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
                             ScrollBar.horizontal: ScrollBar {}
 
@@ -2717,48 +2722,45 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            // One-finger horizontal swipe on a touchscreen turns the page.
-                            // Ignored for mouse/touchpad so dragging selects text, and ignored
-                            // while zoomed into a paged book so touch panning still works.
+                            // One-finger horizontal or diagonal swipe on a touchscreen turns the page
+                            // on release. Ignored for mouse/touchpad so dragging selects text, and
+                            // ignored when a paged book is zoomed or pannable so Flickable pans cleanly.
                             DragHandler {
                                 id: touchSwipe
                                 objectName: "touchSwipe"
                                 target: null
-                                enabled: win.reading && (!backend.paged || win.zoom <= 1.01)
+                                enabled: win.reading && !view.pagedPannable
                                 acceptedDevices: PointerDevice.TouchScreen
                                 minimumPointCount: 1
                                 maximumPointCount: 1
-                                yAxis.enabled: false
                                 grabPermissions: PointerHandler.CanTakeOverFromAnything
-                                property bool turned: false
+                                property real dragDx: 0
+                                property real dragDy: 0
                                 onActiveChanged: {
                                     if (active) {
-                                        turned = false
-                                    } else if (!turned) {
+                                        dragDx = centroid.position.x - centroid.pressPosition.x
+                                        dragDy = centroid.position.y - centroid.pressPosition.y
+                                        win.lastGestureAt = Date.now()
+                                    } else {
+                                        win.lastGestureAt = Date.now()
                                         const dx = centroid.position.x - centroid.pressPosition.x
                                         const dy = centroid.position.y - centroid.pressPosition.y
-                                        if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-                                            win.lastGestureAt = Date.now()
-                                            if (dx < 0)
+                                        const finalDx = (dx !== 0 || dy !== 0) ? dx : dragDx
+                                        const finalDy = (dx !== 0 || dy !== 0) ? dy : dragDy
+                                        if (Math.abs(finalDx) >= 48 && Math.abs(finalDy) <= Math.abs(finalDx) * 2) {
+                                            if (finalDx < 0)
                                                 win.bookRightToLeft ? win.backward() : win.forward()
                                             else
                                                 win.bookRightToLeft ? win.forward() : win.backward()
-                                            turned = true
                                         }
+                                        dragDx = 0
+                                        dragDy = 0
                                     }
                                 }
-                                onTranslationChanged: {
-                                    if (!active || turned)
-                                        return
-                                    const dx = translation.x
-                                    const dy = centroid.position.y - centroid.pressPosition.y
-                                    if (Math.abs(dx) >= 56 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-                                        win.lastGestureAt = Date.now()
-                                        if (dx < 0)
-                                            win.bookRightToLeft ? win.backward() : win.forward()
-                                        else
-                                            win.bookRightToLeft ? win.forward() : win.backward()
-                                        turned = true
+                                onCentroidChanged: {
+                                    if (active) {
+                                        dragDx = centroid.position.x - centroid.pressPosition.x
+                                        dragDy = centroid.position.y - centroid.pressPosition.y
                                     }
                                 }
                             }
@@ -2778,7 +2780,8 @@ ApplicationWindow {
                                     }
                                 }
                                 onTapped: point => {
-                                    if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent)
+                                    if (win.lastGestureAt >= pressedAt || hadPopup || win.popupOpen || win.popupClosedThisEvent
+                                        || (Date.now() - pressedAt) >= 450)
                                         return
                                     // Let prose, facing, and paged sheets handle taps on their own content
                                     // so links, highlights, selection, and touch taps do not double-fire.
