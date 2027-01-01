@@ -55,8 +55,6 @@ TextEdit {
         onActiveChanged: {
             if (active) {
                 touchPress = !!(point.device && point.device.type === PointerDevice.TouchScreen)
-                if (touchPress)
-                    win.cancelDeferredTap()
                 hadSelection = prose.selectedText !== "" || facing.selectedText !== ""
                 hadPopup = win.popupOpen || win.popupClosedThisEvent
                 moved = false
@@ -75,7 +73,7 @@ TextEdit {
                            && !win.popupOpen && !win.popupClosedThisEvent
                            && win.reading && (Date.now() - pressedAt) < 450 && win.lastGestureAt < pressedAt) {
                     const inView = chapter.mapToItem(view, point.position.x, point.position.y)
-                    win.scheduleTouchTap(inView.x, pressedAt)
+                    win.handleReaderTap(inView.x, view.width)
                 }
             }
         }

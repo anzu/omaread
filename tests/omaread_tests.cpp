@@ -6568,8 +6568,7 @@ private slots:
         QVERIFY(view && topControls && statusBar);
         const auto tops = [&] { return window->property("pageTops").toList(); };
         const auto at = [&] { return view->property("contentY").toDouble(); };
-        const int doubleClickMs = QGuiApplication::styleHints()->mouseDoubleClickInterval();
-        QTRY_VERIFY(tops().size() > 4);
+        QTRY_VERIFY(tops().size() > 5);
         QCOMPARE(at(), tops()[0].toDouble());
         QVERIFY(topControls->isVisible());
         QVERIFY(statusBar->isVisible());
@@ -6579,30 +6578,35 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() - 80, y));
         QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(80, y));
         QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() / 2, y));
-        QTest::qWait(doubleClickMs + 80);
+        QCoreApplication::processEvents();
         QCOMPARE(at(), tops()[0].toDouble());
         QVERIFY(topControls->isVisible());
         QVERIFY(statusBar->isVisible());
 
-        // Touchscreen taps on right/left margins turn pages; center toggles controls without reflow.
+        // Touchscreen taps on right/left margins turn pages immediately (no deferral wait).
         auto *touch = QTest::createTouchDevice(QInputDevice::DeviceType::TouchScreen);
         QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
         QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
-        QTRY_COMPARE(at(), tops()[1].toDouble());
+        QCOMPARE(at(), tops()[1].toDouble());
 
         QTest::touchEvent(window, touch).press(0, QPoint(80, y));
         QTest::touchEvent(window, touch).release(0, QPoint(80, y));
-        QTRY_COMPARE(at(), tops()[0].toDouble());
-
-        // Double-tap within Qt's double-click interval (slower than 210 ms) must not turn the page.
-        const int tapGap = qMin(250, qMax(50, doubleClickMs - 80));
-        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
-        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
-        QTest::qWait(tapGap);
-        QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
-        QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
-        QTest::qWait(doubleClickMs + 100);
         QCOMPARE(at(), tops()[0].toDouble());
+
+        // Rapid taps 150 ms apart each turn a page instead of being swallowed as double-taps.
+        for (int step = 1; step <= 4; ++step) {
+            if (step > 1)
+                QTest::qWait(150);
+            QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
+            QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
+            QCOMPARE(at(), tops()[step].toDouble());
+        }
+        for (int step = 3; step >= 0; --step) {
+            QTest::qWait(150);
+            QTest::touchEvent(window, touch).press(0, QPoint(80, y));
+            QTest::touchEvent(window, touch).release(0, QPoint(80, y));
+            QCOMPARE(at(), tops()[step].toDouble());
+        }
 
         // Tapping outside reading settings dismisses it without also firing a page tap.
         QTest::keyClick(window, Qt::Key_S);
@@ -6612,7 +6616,7 @@ private slots:
         QTest::touchEvent(window, touch).press(0, QPoint(window->width() - 80, y));
         QTest::touchEvent(window, touch).release(0, QPoint(window->width() - 80, y));
         QTRY_VERIFY(!settingsPopup->property("visible").toBool());
-        QTest::qWait(doubleClickMs + 100);
+        QCoreApplication::processEvents();
         QCOMPARE(at(), tops()[0].toDouble());
 
         // Horizontal touch swipe left -> next page, swipe right -> previous page.
@@ -6654,12 +6658,12 @@ private slots:
         QTest::touchEvent(window, touch).release(0, QPoint(cx - 40, y)).release(1, QPoint(cx + 40, y));
         QTRY_VERIFY(backend.textScale() < scaleLarger);
 
-        // Touch tap on center hides controls without reflowing; Escape brings them back.
+        // Touch tap on center hides controls immediately without reflowing; Escape brings them back.
         const double viewHeightBefore = view->property("height").toDouble();
         const int pageCountBefore = int(tops().size());
         QTest::touchEvent(window, touch).press(0, QPoint(cx, y));
         QTest::touchEvent(window, touch).release(0, QPoint(cx, y));
-        QTRY_VERIFY(!topControls->isVisible());
+        QVERIFY(!topControls->isVisible());
         QVERIFY(!statusBar->isVisible());
         QCOMPARE(view->property("height").toDouble(), viewHeightBefore);
         QCOMPARE(int(tops().size()), pageCountBefore);
@@ -6698,20 +6702,20 @@ private slots:
         window->resize(1400, 800);
         QTRY_VERIFY(window->property("settled").toBool() && window->width() == 1400);
         backend.setTransition("none");
-        backend.openFile(writePdf(files.path(), 3));
-        QTRY_VERIFY(backend.isOpen() && backend.paged() && backend.sectionCount() == 3);
+        backend.openFile(writePdf(files.path(), 5));
+        QTRY_VERIFY(backend.isOpen() && backend.paged() && backend.sectionCount() == 5);
         auto *spread = item(window->contentItem(), "spread");
+        auto *topControls = item(window->contentItem(), "topControls");
         auto *selectionBar = window->findChild<QObject *>("selectionBar");
-        QVERIFY(spread && selectionBar);
+        QVERIFY(spread && topControls && selectionBar);
         QTRY_VERIFY(spread->width() > 50 && spread->height() > 50);
 
-        const int doubleClickMs = QGuiApplication::styleHints()->mouseDoubleClickInterval();
         const QPoint pageCenter = spread->mapToScene(QPointF(spread->width() / 2, spread->height() / 2)).toPoint();
 
         // Plain mouse clicks on a PDF page or its margin do not turn pages.
         QTest::mouseClick(window, Qt::LeftButton, {}, QPoint(window->width() - 40, window->height() / 2));
         QTest::mouseClick(window, Qt::LeftButton, {}, pageCenter);
-        QTest::qWait(doubleClickMs + 80);
+        QCoreApplication::processEvents();
         QCOMPARE(backend.section(), 0);
 
         // A touch swipe starting directly on the PDF page turns it without selecting or opening selectionBar.
@@ -6735,21 +6739,39 @@ private slots:
         QTRY_COMPARE(backend.section(), 0);
         QVERIFY(!selectionBar->property("visible").toBool());
 
-        // Double-tap in the PDF margin does not turn a page.
-        const int tapGap = qMin(250, qMax(50, doubleClickMs - 80));
-        const QPoint rightMargin(window->width() - 40, window->height() / 2);
-        QTest::touchEvent(window, touch).press(0, rightMargin);
-        QTest::touchEvent(window, touch).release(0, rightMargin);
-        QTest::qWait(tapGap);
-        QTest::touchEvent(window, touch).press(0, rightMargin);
-        QTest::touchEvent(window, touch).release(0, rightMargin);
-        QTest::qWait(doubleClickMs + 100);
+        // A diagonal drag on a PDF page that is not a horizontal swipe does not toggle controls or turn pages.
+        QVERIFY(topControls->isVisible());
+        const QPoint diagStart(pageCenter.x() - 80, pageCenter.y() - 100);
+        const QPoint diagEnd(pageCenter.x() + 80, pageCenter.y() + 100);
+        QTest::touchEvent(window, touch).press(0, diagStart);
+        for (int step = 1; step <= 8; ++step) {
+            const QPoint pt(diagStart.x() + (diagEnd.x() - diagStart.x()) * step / 8,
+                            diagStart.y() + (diagEnd.y() - diagStart.y()) * step / 8);
+            QTest::touchEvent(window, touch).move(0, pt);
+            QCoreApplication::processEvents();
+        }
+        QTest::touchEvent(window, touch).release(0, diagEnd);
+        QCoreApplication::processEvents();
+        QVERIFY(topControls->isVisible());
         QCOMPARE(backend.section(), 0);
+        QVERIFY(!selectionBar->property("visible").toBool());
 
-        // Single touch tap in the right margin turns the PDF page.
-        QTest::touchEvent(window, touch).press(0, rightMargin);
-        QTest::touchEvent(window, touch).release(0, rightMargin);
-        QTRY_COMPARE(backend.section(), 1);
+        // Rapid touch taps 150 ms apart in the PDF margin each turn a page immediately.
+        const QPoint rightMargin(window->width() - 40, window->height() / 2);
+        for (int step = 1; step <= 4; ++step) {
+            if (step > 1)
+                QTest::qWait(150);
+            QTest::touchEvent(window, touch).press(0, rightMargin);
+            QTest::touchEvent(window, touch).release(0, rightMargin);
+            QCOMPARE(backend.section(), step);
+        }
+        const QPoint leftMargin(40, window->height() / 2);
+        for (int step = 3; step >= 1; --step) {
+            QTest::qWait(150);
+            QTest::touchEvent(window, touch).press(0, leftMargin);
+            QTest::touchEvent(window, touch).release(0, leftMargin);
+            QCOMPARE(backend.section(), step);
+        }
 
         // In a two-page spread, tapping the other page clears a selection instead of turning.
         backend.setSpread(true);
@@ -6768,7 +6790,7 @@ private slots:
         const QPoint rightPageTap = spread->mapToScene(QPointF(spread->width() * 0.80, spread->height() * 0.50)).toPoint();
         QTest::touchEvent(window, touch).press(0, rightPageTap);
         QTest::touchEvent(window, touch).release(0, rightPageTap);
-        QTest::qWait(doubleClickMs + 100);
+        QCoreApplication::processEvents();
         QCOMPARE(backend.section(), sectionBeforeTap);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));

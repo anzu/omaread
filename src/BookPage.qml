@@ -111,13 +111,12 @@ Item {
         // selection on either page of a spread, or turn pages / toggle controls.
         TapHandler {
             acceptedDevices: PointerDevice.TouchScreen
-            gesturePolicy: TapHandler.ReleaseWithinBounds
+            gesturePolicy: TapHandler.DragThreshold
             property bool hadSelection: false
             property bool hadPopup: false
             property double pressedAt: 0
             onPressedChanged: {
                 if (pressed) {
-                    win.cancelDeferredTap()
                     hadSelection = win.hasPageSelection()
                     hadPopup = win.popupOpen || win.popupClosedThisEvent
                     pressedAt = Date.now()

@@ -97,8 +97,6 @@ ApplicationWindow {
     // Collapsible reading chrome (top bar and footer) toggled by a center touch tap.
     property bool controlsVisible: true
     property double lastGestureAt: 0
-    property double lastTouchTapAt: 0
-    property real pendingTapX: 0
     property bool popupClosedThisEvent: false
     readonly property bool popupOpen: help.opened || skim.visible || passwordDialog.opened || forgetDialog.visible
                                       || settings.visible || note.visible || selectionBar.visible || noteEditor.visible
@@ -109,15 +107,6 @@ ApplicationWindow {
             Qt.callLater(function() { popupClosedThisEvent = false })
         }
     }
-    Timer {
-        id: deferredTap
-        interval: Application.styleHints.mouseDoubleClickInterval
-        onTriggered: {
-            if (win.reading && !prose.selectedText && !facing.selectedText && !win.hasPageSelection() && !win.chosenLink)
-                win.handleReaderTap(win.pendingTapX, view.width)
-        }
-    }
-    function cancelDeferredTap() { deferredTap.stop() }
     function hasPageSelection() {
         for (let i = 0; i < sheets.count; ++i)
             if (sheets.itemAt(i) && sheets.itemAt(i).hasSelection)
@@ -127,6 +116,8 @@ ApplicationWindow {
     function handleReaderTap(x, width) {
         if (!win.reading || width <= 0)
             return
+        if (prose.selectedText || facing.selectedText || win.hasPageSelection() || win.chosenLink)
+            return
         const ratio = x / width
         if (ratio < 0.30)
             win.bookRightToLeft ? win.forward() : win.backward()
@@ -134,18 +125,6 @@ ApplicationWindow {
             win.bookRightToLeft ? win.backward() : win.forward()
         else
             win.controlsVisible = !win.controlsVisible
-    }
-    function scheduleTouchTap(x, pressedAt) {
-        const now = Date.now()
-        const doubleClickMs = Application.styleHints.mouseDoubleClickInterval
-        if (pressedAt - lastTouchTapAt < doubleClickMs) {
-            deferredTap.stop()
-            lastTouchTapAt = now
-            return
-        }
-        lastTouchTapAt = now
-        pendingTapX = x
-        deferredTap.restart()
     }
 
     // Single-key shortcuts rest while a popup or the search field has the keyboard.
@@ -924,7 +903,6 @@ ApplicationWindow {
     // A note opens in place; any other link in the book is followed, and a
     // link out of it opens in the browser.
     function openLink(link, peek) {
-        cancelDeferredTap()
         const html = backend.note(link)
         if (html !== "")
             note.show(html, link, peek === true)
@@ -1546,7 +1524,6 @@ ApplicationWindow {
             win.restoring = true; win.zoom = 1; win.finding = false; win.screenStarted = Date.now(); Qt.callLater(win.restore)
             // A book opened some other way goes back to its shelf up close.
             win.controlsVisible = true
-            win.cancelDeferredTap()
             if (backend.open) {
                 win.overview = false
                 shelfSearch.text = ""
@@ -2721,9 +2698,7 @@ ApplicationWindow {
                                 onActiveChanged: {
                                     last = 1
                                     textScaleAnchor = 1
-                                    if (active)
-                                        win.cancelDeferredTap()
-                                    else
+                                    if (!active)
                                         win.lastGestureAt = Date.now()
                                 }
                                 onActiveScaleChanged: {
@@ -2759,7 +2734,6 @@ ApplicationWindow {
                                 onActiveChanged: {
                                     if (active) {
                                         turned = false
-                                        win.cancelDeferredTap()
                                     } else if (!turned) {
                                         const dx = centroid.position.x - centroid.pressPosition.x
                                         const dy = centroid.position.y - centroid.pressPosition.y
@@ -2794,12 +2768,11 @@ ApplicationWindow {
                                 objectName: "readerTap"
                                 enabled: win.reading
                                 acceptedDevices: PointerDevice.TouchScreen
-                                gesturePolicy: TapHandler.ReleaseWithinBounds
+                                gesturePolicy: TapHandler.DragThreshold
                                 property double pressedAt: 0
                                 property bool hadPopup: false
                                 onPressedChanged: {
                                     if (pressed) {
-                                        win.cancelDeferredTap()
                                         hadPopup = win.popupOpen || win.popupClosedThisEvent
                                         pressedAt = Date.now()
                                     }
@@ -2825,7 +2798,7 @@ ApplicationWindow {
                                             && inSpread.y >= 0 && inSpread.y <= spreadRow.height)
                                             return
                                     }
-                                    win.scheduleTouchTap(p.x, pressedAt)
+                                    win.handleReaderTap(p.x, view.width)
                                 }
                             }
                             // Where the view stood when the place was last taken from
@@ -2904,7 +2877,7 @@ ApplicationWindow {
                                             if (win.lastGestureAt >= pressedAt)
                                                 return
                                             const inView = pageSheet.mapToItem(view, x, y)
-                                            win.scheduleTouchTap(inView.x, pressedAt)
+                                            win.handleReaderTap(inView.x, view.width)
                                         }
                                         onFollow: (target, url) => { if (target >= 0) { win.markJump(); win.jump(target, 0) } else win.openOutside(url) }
                                         onSelectionStarted: {
